@@ -51,30 +51,31 @@ func newReadTableRelation(table string) *proto.Relation {
 }
 
 func newReadWithFormatAndPath(path, format string) *proto.Relation {
-	return &proto.Relation{
-		RelType: &proto.Relation_Read{
-			Read: &proto.Read{
-				ReadType: &proto.Read_DataSource_{
-					DataSource: &proto.Read_DataSource{
-						Format: &format,
-						Paths:  []string{path},
-					},
-				},
-			},
-		},
-	}
+	return newReadDataSource(path, format, nil, "")
 }
 
 func newReadWithFormatAndPathAndOptions(path, format string, options map[string]string) *proto.Relation {
+	return newReadDataSource(path, format, options, "")
+}
+
+// newReadDataSource builds a Read DataSource relation with optional options and schema.
+// An empty schema omits the field, leaving schema inference to the data source.
+func newReadDataSource(path, format string, options map[string]string, schema string) *proto.Relation {
+	ds := &proto.Read_DataSource{
+		Format: &format,
+		Paths:  []string{path},
+	}
+	if options != nil {
+		ds.Options = options
+	}
+	if schema != "" {
+		ds.Schema = &schema
+	}
 	return &proto.Relation{
 		RelType: &proto.Relation_Read{
 			Read: &proto.Read{
 				ReadType: &proto.Read_DataSource_{
-					DataSource: &proto.Read_DataSource{
-						Format:  &format,
-						Paths:   []string{path},
-						Options: options,
-					},
+					DataSource: ds,
 				},
 			},
 		},

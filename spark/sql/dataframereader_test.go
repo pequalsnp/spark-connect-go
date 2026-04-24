@@ -38,6 +38,8 @@ func TestRelationContainsPathAndFormat(t *testing.T) {
 	assert.NotNil(t, relation)
 	assert.Equal(t, &formatSource, relation.GetRead().GetDataSource().Format)
 	assert.Equal(t, path, relation.GetRead().GetDataSource().Paths[0])
+	assert.Nil(t, relation.GetRead().GetDataSource().Schema)
+	assert.Nil(t, relation.GetRead().GetDataSource().Options)
 }
 
 func TestRelationContainsPathAndFormatAndOptions(t *testing.T) {
@@ -48,7 +50,55 @@ func TestRelationContainsPathAndFormatAndOptions(t *testing.T) {
 	assert.NotNil(t, relation)
 	assert.Equal(t, &formatSource, relation.GetRead().GetDataSource().Format)
 	assert.Equal(t, path, relation.GetRead().GetDataSource().Paths[0])
+	assert.Nil(t, relation.GetRead().GetDataSource().Schema)
 	for i, v := range options {
 		assert.Equal(t, v, relation.GetRead().GetDataSource().Options[i])
 	}
+}
+
+func TestRelationContainsSchemaWhenProvided(t *testing.T) {
+	formatSource := "source"
+	path := "path"
+	schema := "a INT, b STRING"
+	relation := newReadDataSource(path, formatSource, nil, schema)
+	assert.NotNil(t, relation)
+	assert.Equal(t, &formatSource, relation.GetRead().GetDataSource().Format)
+	assert.Equal(t, path, relation.GetRead().GetDataSource().Paths[0])
+	assert.NotNil(t, relation.GetRead().GetDataSource().Schema)
+	assert.Equal(t, schema, *relation.GetRead().GetDataSource().Schema)
+}
+
+func TestRelationOmitsSchemaWhenEmpty(t *testing.T) {
+	relation := newReadDataSource("path", "source", map[string]string{"k": "v"}, "")
+	assert.NotNil(t, relation)
+	assert.Nil(t, relation.GetRead().GetDataSource().Schema)
+	assert.Equal(t, "v", relation.GetRead().GetDataSource().Options["k"])
+}
+
+func TestReaderSchemaSetterPropagatesToRelation(t *testing.T) {
+	reader := NewDataframeReader(nil)
+	schema := "id STRING, username STRING, age INT"
+	reader.Format("mongodb").Option("collection", "users").Schema(schema)
+	frame, err := reader.Load("")
+	assert.NoError(t, err)
+	assert.NotNil(t, frame)
+
+	impl, ok := reader.(*dataFrameReaderImpl)
+	assert.True(t, ok)
+	assert.Equal(t, schema, impl.schema)
+	assert.Equal(t, "mongodb", impl.formatSource)
+	assert.Equal(t, "users", impl.options["collection"])
+}
+
+func TestReaderSchemaIsFluent(t *testing.T) {
+	reader := NewDataframeReader(nil)
+	returned := reader.Schema("a INT").Format("parquet").Option("path", "s3://x").Schema("b STRING, c DOUBLE")
+	assert.Same(t, reader, returned)
+	impl := returned.(*dataFrameReaderImpl)
+	assert.Equal(t, "b STRING, c DOUBLE", impl.schema)
+}
+
+func TestReaderSchemaDefaultsEmpty(t *testing.T) {
+	reader := NewDataframeReader(nil).(*dataFrameReaderImpl)
+	assert.Equal(t, "", reader.schema)
 }

@@ -17,8 +17,7 @@
 package sql
 
 // DataFrameReader supports reading data from storage and returning a data frame.
-// TODO needs to implement other methods like Option(), Schema(), and also "strong typed"
-// reading (e.g. Parquet(), Orc(), Csv(), etc.
+// TODO needs to implement "strong typed" reading (e.g. Parquet(), Orc(), Csv(), etc.
 type DataFrameReader interface {
 	// Format specifies data format (data source type) for the underlying data, e.g. parquet.
 	Format(source string) DataFrameReader
@@ -27,6 +26,10 @@ type DataFrameReader interface {
 	// Reads a table from the underlying data source.
 	Table(name string) (DataFrame, error)
 	Option(key, value string) DataFrameReader
+	// Schema specifies the input schema as a DDL-formatted string
+	// (e.g. "a INT, b STRING"). When set, data sources that honor an
+	// explicit schema skip inference.
+	Schema(schema string) DataFrameReader
 }
 
 // dataFrameReaderImpl is an implementation of DataFrameReader interface.
@@ -34,6 +37,7 @@ type dataFrameReaderImpl struct {
 	sparkSession *sparkSessionImpl
 	formatSource string
 	options      map[string]string
+	schema       string
 }
 
 // NewDataframeReader creates a new DataFrameReader
@@ -53,14 +57,7 @@ func (w *dataFrameReaderImpl) Format(source string) DataFrameReader {
 }
 
 func (w *dataFrameReaderImpl) Load(path string) (DataFrame, error) {
-	var format string
-	if w.formatSource != "" {
-		format = w.formatSource
-	}
-	if w.options == nil {
-		return NewDataFrame(w.sparkSession, newReadWithFormatAndPath(path, format)), nil
-	}
-	return NewDataFrame(w.sparkSession, newReadWithFormatAndPathAndOptions(path, format, w.options)), nil
+	return NewDataFrame(w.sparkSession, newReadDataSource(path, w.formatSource, w.options, w.schema)), nil
 }
 
 func (w *dataFrameReaderImpl) Option(key, value string) DataFrameReader {
@@ -68,5 +65,10 @@ func (w *dataFrameReaderImpl) Option(key, value string) DataFrameReader {
 		w.options = make(map[string]string)
 	}
 	w.options[key] = value
+	return w
+}
+
+func (w *dataFrameReaderImpl) Schema(schema string) DataFrameReader {
+	w.schema = schema
 	return w
 }
