@@ -31,6 +31,10 @@ type DataFrameWriter interface {
 	Mode(saveMode string) DataFrameWriter
 	// Format specifies data format (data source type) for the underlying data, e.g. parquet.
 	Format(source string) DataFrameWriter
+	// PartitionBy specifies the partitioning columns for the output. Subsequent calls
+	// replace the previously set columns, matching the semantics of
+	// DataFrameWriter.partitionBy in PySpark/Scala.
+	PartitionBy(cols ...string) DataFrameWriter
 	// Save writes data frame to the given path.
 	Save(ctx context.Context, path string) error
 }
@@ -44,10 +48,11 @@ func newDataFrameWriter(sparkExecutor *sparkSessionImpl, relation *proto.Relatio
 
 // dataFrameWriterImpl is an implementation of DataFrameWriter interface.
 type dataFrameWriterImpl struct {
-	sparkExecutor *sparkSessionImpl
-	relation      *proto.Relation
-	saveMode      string
-	formatSource  string
+	sparkExecutor       *sparkSessionImpl
+	relation            *proto.Relation
+	saveMode            string
+	formatSource        string
+	partitioningColumns []string
 }
 
 func (w *dataFrameWriterImpl) Mode(saveMode string) DataFrameWriter {
@@ -60,30 +65,23 @@ func (w *dataFrameWriterImpl) Format(source string) DataFrameWriter {
 	return w
 }
 
+func (w *dataFrameWriterImpl) PartitionBy(cols ...string) DataFrameWriter {
+	// Match Scala/PySpark semantics: a subsequent call replaces the partition
+	// column list rather than appending to it. Copy the slice so later
+	// mutations of the caller-supplied backing array do not bleed into the
+	// recorded plan.
+	if len(cols) == 0 {
+		w.partitioningColumns = nil
+		return w
+	}
+	w.partitioningColumns = append([]string(nil), cols...)
+	return w
+}
+
 func (w *dataFrameWriterImpl) Save(ctx context.Context, path string) error {
-	saveMode, err := getSaveMode(w.saveMode)
+	plan, err := w.buildSavePlan(path)
 	if err != nil {
 		return err
-	}
-	var source *string
-	if w.formatSource != "" {
-		source = &w.formatSource
-	}
-	plan := &proto.Plan{
-		OpType: &proto.Plan_Command{
-			Command: &proto.Command{
-				CommandType: &proto.Command_WriteOperation{
-					WriteOperation: &proto.WriteOperation{
-						Input:  w.relation,
-						Mode:   saveMode,
-						Source: source,
-						SaveType: &proto.WriteOperation_Path{
-							Path: path,
-						},
-					},
-				},
-			},
-		},
 	}
 	responseClient, err := w.sparkExecutor.client.ExecutePlan(ctx, plan)
 	if err != nil {
@@ -92,6 +90,37 @@ func (w *dataFrameWriterImpl) Save(ctx context.Context, path string) error {
 
 	_, _, err = responseClient.ToTable()
 	return err
+}
+
+// buildSavePlan constructs the Plan that Save would send to Spark Connect.
+// It is split out so tests can assert the plan contents without a live
+// connection.
+func (w *dataFrameWriterImpl) buildSavePlan(path string) (*proto.Plan, error) {
+	saveMode, err := getSaveMode(w.saveMode)
+	if err != nil {
+		return nil, err
+	}
+	var source *string
+	if w.formatSource != "" {
+		source = &w.formatSource
+	}
+	return &proto.Plan{
+		OpType: &proto.Plan_Command{
+			Command: &proto.Command{
+				CommandType: &proto.Command_WriteOperation{
+					WriteOperation: &proto.WriteOperation{
+						Input:               w.relation,
+						Mode:                saveMode,
+						Source:              source,
+						PartitioningColumns: w.partitioningColumns,
+						SaveType: &proto.WriteOperation_Path{
+							Path: path,
+						},
+					},
+				},
+			},
+		},
+	}, nil
 }
 
 func getSaveMode(mode string) (proto.WriteOperation_SaveMode, error) {
